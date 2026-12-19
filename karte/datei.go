@@ -12,9 +12,11 @@ import (
 
 // importAngabe: roh aus dem Quelltext; aufgeloest wird in repo.aufloesen.
 type importAngabe struct {
-	ziel  string // Pfad, Paket oder Modul
-	alias string // Name, ueber den die Datei das Ziel anspricht (leer: keiner/Standard)
-	erbt  bool   // GDScript extends: Methoden des Ziels unqualifiziert erreichbar
+	ziel     string // Pfad, Paket oder Modul
+	alias    string // Name, ueber den die Datei das Ziel anspricht (leer: keiner/Standard)
+	erbt     bool   // GDScript extends: Methoden des Ziels unqualifiziert erreichbar
+	statisch bool   // Java: import static
+	stern    bool   // Java: import ...*
 }
 
 // symbol: eine Definition mit Zeilenbereich (1-basiert, inklusive).
@@ -22,6 +24,8 @@ type symbol struct {
 	name, art, sig, parent string
 	von, bis               uint
 	nameByte               uint // Beginn des Bezeichners: Treffer dort = Definition
+	nameZeile              uint
+	startByte, endByte     uint // Definitionsknoten (Java: Verschachtelung)
 	pattern                uint
 }
 
@@ -32,8 +36,14 @@ func (s symbol) voll() string {
 	return s.name
 }
 
-// struktur: Symbole, die eine Gliederung tragen (ohne var/const).
-func (s symbol) struktur() bool { return s.art != "var" && s.art != "const" }
+// struktur: Symbole, die eine Gliederung tragen (ohne var/const/Felder).
+func (s symbol) struktur() bool {
+	switch s.art {
+	case "var", "const", "field", "enum_constant":
+		return false
+	}
+	return true
+}
 
 // datei: geparste Quelldatei. Pfad relativ zur Repo-Wurzel.
 type datei struct {
@@ -41,9 +51,10 @@ type datei struct {
 	src     []byte
 	sp      *sprache
 	baum    *ts.Tree
+	paket   string // Java-Paket
 	symbole []symbol
 	importe []importAngabe
-	kaputt  bool     // Syntaxfehler: Ergebnis unvollstaendig
+	kaputt  bool // Syntaxfehler: Ergebnis unvollstaendig
 }
 
 func (d *datei) zeilen() int {
@@ -108,6 +119,7 @@ func extrahiereSymbole(d *datei) []symbol {
 			case n == "name":
 				s.name = c.Node.Utf8Text(d.src)
 				s.nameByte = c.Node.StartByte()
+				s.nameZeile = c.Node.StartPosition().Row + 1
 			case n == "parent":
 				s.parent = c.Node.Utf8Text(d.src)
 			case n == "signature": // mehrere: Parameter und Rueckgabe
@@ -122,6 +134,7 @@ func extrahiereSymbole(d *datei) []symbol {
 			continue
 		}
 		s.von, s.bis = def.StartPosition().Row+1, def.EndPosition().Row+1
+		s.startByte, s.endByte = def.StartByte(), def.EndByte()
 		s.pattern = uint(mt.PatternIndex)
 		k := [2]uint{def.StartByte(), def.EndByte()}
 		if alt, ok := jeKnoten[k]; ok && alt.pattern > s.pattern {
@@ -135,6 +148,9 @@ func extrahiereSymbole(d *datei) []symbol {
 			s.art = "const" // Python hat kein const: GROSS_GESCHRIEBEN gilt als Konstante
 		}
 		out = append(out, s)
+	}
+	if d.sp.name == "java" {
+		out = javaSymboleNachbereiten(out)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].von != out[j].von {
@@ -153,7 +169,7 @@ func extrahiereImporte(d *datei) []importAngabe {
 	var out []importAngabe
 	m := cur.Matches(q, d.baum.RootNode(), d.src)
 	for mt := m.Next(); mt != nil; mt = m.Next() {
-		var von, name, alias string
+		var von, name, alias, paket, roh string
 		erbt := false
 		for _, c := range mt.Captures {
 			switch namen[c.Index] {
@@ -165,7 +181,22 @@ func extrahiereImporte(d *datei) []importAngabe {
 				alias = c.Node.Utf8Text(d.src)
 			case "erbt":
 				erbt = true
+			case "paket":
+				paket = c.Node.Utf8Text(d.src)
+			case "import_roh":
+				roh = c.Node.Utf8Text(d.src)
 			}
+		}
+		if d.sp.name == "java" {
+			if paket != "" {
+				d.paket = paket
+			}
+			if roh != "" {
+				if imp, ok := javaImportAngabe(roh); ok {
+					out = append(out, imp)
+				}
+			}
+			continue
 		}
 		if von == "" {
 			continue

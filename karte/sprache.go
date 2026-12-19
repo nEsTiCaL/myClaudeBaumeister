@@ -8,6 +8,7 @@ import (
 
 	ts "github.com/tree-sitter/go-tree-sitter"
 	tsgo "github.com/tree-sitter/tree-sitter-go/bindings/go"
+	jv "github.com/tree-sitter/tree-sitter-java/bindings/go"
 	py "github.com/tree-sitter/tree-sitter-python/bindings/go"
 
 	"karte/grammatik/gdscript"
@@ -19,12 +20,13 @@ var queries embed.FS
 // sprache: Grammatik plus die Knotenarten, die der sprachunabhaengige Kern zum
 // Einordnen von Treffern braucht. Alles Weitere steckt in queries/<name>/*.scm.
 type sprache struct {
-	name     string
-	grammar  *ts.Language
-	aufruf   map[string]bool // Aufrufknoten: Callee ist Feld "function" oder erstes Kind
-	member   map[string]bool // a.b-Knoten: Treffer auf b steigt fuer die Aufruf-Pruefung auf
-	text     map[string]bool // String-artige Knoten: Treffer darin ist dynamisch
-	einschub map[string]bool // Code innerhalb eines Strings (f-String-Interpolation)
+	name       string
+	grammar    *ts.Language
+	aufruf     map[string]bool   // Aufrufknoten: Callee ist Feld "function" oder erstes Kind
+	aufrufFeld map[string]string // abweichendes Feld des Callees (Java: method_invocation "name")
+	member     map[string]bool   // a.b-Knoten: Treffer auf b steigt fuer die Aufruf-Pruefung auf
+	text       map[string]bool   // String-artige Knoten: Treffer darin ist dynamisch
+	einschub   map[string]bool   // Code innerhalb eines Strings (f-String-Interpolation)
 
 	symbole, importe *ts.Query
 }
@@ -57,6 +59,13 @@ var sprachen = map[string]*sprache{
 		member: menge("attribute"),
 		// $Knoten/Pfad und %Unique sind Szenenpfade: Namen darin sind Text.
 		text: menge("string", "string_name", "node_path", "get_node"),
+	},
+	".java": {
+		name: "java", grammar: ts.NewLanguage(jv.Language()),
+		aufruf:     menge("method_invocation", "method_reference"),
+		aufrufFeld: map[string]string{"method_invocation": "name", "method_reference": "name"},
+		member:     menge("field_access", "scoped_identifier", "scoped_type_identifier"),
+		text:       menge("string_literal", "text_block"),
 	},
 }
 

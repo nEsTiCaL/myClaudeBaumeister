@@ -19,7 +19,7 @@ freigibt; danach baut DeepSeek, bei Bedarf in mehreren Paketen.
 installieren.sh          installiert/aktualisiert den Bauleiter in einem Projekt
 paket.sh                 baut dist/bauleiter.tar.gz zum Weitergeben
 CLAUDE-baustein.md       Abschnitt für die CLAUDE.md des Projekts (Kontext für Opus)
-karte/                   ds/karte: Struktur aus dem Syntaxbaum (Go, tree-sitter), wird
+karte/                   ds/karte: Struktur aus dem Syntaxbaum (Go, tree-sitter; Go, GDScript, Python, Java), wird
                          beim Installieren gebaut; Tests: cd karte && go test ./...
 vorlage/                 was ins Projekt kopiert wird:
   .claude/agents/ds-bauleiter.md   der Subagent (Haiku) inkl. Sperr-Hook

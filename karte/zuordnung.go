@@ -74,7 +74,7 @@ func (r *repo) erreichbar(d *datei) map[string]bool {
 				if !imp.erbt {
 					continue
 				}
-				for _, z := range r.aufloesen(cur, imp.ziel) {
+				for _, z := range r.aufloesen(cur, imp) {
 					if !m[z] {
 						m[z] = true
 						naechste, _ = lies(z)
@@ -96,7 +96,7 @@ func (r *repo) ueberAlias(d *datei, q string) (map[string]bool, bool) {
 			continue
 		}
 		gefunden = true
-		for _, z := range r.aufloesen(d, imp.ziel) {
+		for _, z := range r.aufloesen(d, imp) {
 			m[z] = true
 		}
 	}
@@ -104,6 +104,9 @@ func (r *repo) ueberAlias(d *datei, q string) (map[string]bool, bool) {
 }
 
 func (r *repo) zuordnen(d *datei, node *ts.Node, kands []kandidat) zuordnung {
+	if d.sp.name == "java" {
+		return r.zuordnenJava(d, node, kands)
+	}
 	q := qualifier(d, node)
 	z := zuordnung{qual: q}
 	alle := func(bed func(k kandidat) bool) {
@@ -156,7 +159,18 @@ func normName(s string) string {
 }
 
 // qualifiziertDurch: passt Qualifier q zu einer Definition (Typ, Paket, Datei)?
-func qualifiziertDurch(q, pfad string, s symbol) bool {
+func qualifiziertDurch(q string, d *datei, pfad string, s symbol) bool {
+	if d != nil && d.sp != nil && d.sp.name == "java" {
+		voll := s.voll()
+		if d.paket != "" {
+			voll = d.paket + "." + voll
+		}
+		if s.parent != "" {
+			return s.parent == q || strings.TrimSuffix(voll, "."+s.name) == q
+		}
+		// Toptyp: Qualifier ist Paket, voller Name oder (bei denselben Namen) nichts
+		return q == d.paket || q == voll
+	}
 	if s.parent == q {
 		return true
 	}

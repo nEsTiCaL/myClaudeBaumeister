@@ -265,7 +265,7 @@ größte Kostenblock der Delegation. Den größten Teil davon kann ein Syntaxbau
 beantworten, ohne dass ein Modell Code liest. `ds/karte` ist ein Go-Binary
 mit tree-sitter. Die Abfragen sind `.scm`-Queries, übernommen aus dem
 Stratum-Indexer und an die offiziellen Grammatiken angepasst. Es kennt Go,
-GDScript und Python. Ein Lauf über ~130 Dateien dauert 0,4 s. Opus stellt
+GDScript, Python und Java. Ein Lauf über ~130 Dateien dauert 0,4 s. Opus stellt
 damit drei Fragen:
 
 | Frage | Befehl | Ersetzt |

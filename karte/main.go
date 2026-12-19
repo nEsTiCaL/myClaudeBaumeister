@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const hilfe = `karte -- Struktur des Repos aus dem Syntaxbaum (Go, GDScript, Python)
+const hilfe = `karte -- Struktur des Repos aus dem Syntaxbaum (Go, GDScript, Python, Java)
 
   karte dateien [pfad...]        Uebersicht: ohne Pfad je Verzeichnis, sonst je Datei
                                  (Zeilen, ~Token ganz gelesen, Symbole, Importe <-von ->nach)
@@ -28,7 +28,7 @@ const hilfe = `karte -- Struktur des Repos aus dem Syntaxbaum (Go, GDScript, Pyt
                                  knapp: Definition, Aufrufe/Referenzen je Symbol, Text, Rest
                                  (Exit 2 ohne Definition; Ausgabe auf N Zeichen begrenzt)
 
-  ziel: name | Typ.name | datei:name | datei:Typ.name
+  ziel: name | Typ.name | paket.Klasse | datei:name/methode | datei:Typ.name
   Aufrufe und Referenzen sind namensbasiert (Hinweis, kein Beweis); Definitionen,
   Zeilenbereiche und aufgeloeste Importe sind exakt. Pfade relativ zum Aufruf.
 `

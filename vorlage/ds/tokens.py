@@ -169,7 +169,7 @@ def steuerung(pfad, name, namen):
                 fenster[k] = 1.0 / teiler
     return je, vor, ctx or 0, fenster
 
-CODE = (".go", ".gd", ".py")
+CODE = (".go", ".gd", ".py", ".java")
 ZJT = float(os.environ.get("DS_ZEICHEN_JE_TOKEN", "2.66").replace(",", "."))
 
 def karte_binary(repo):
@@ -228,7 +228,7 @@ def hinweis_spannen(text):
     'pfad: Name von-bis, ...' -> {pfad: [(von, bis), ...]}."""
     spannen = {}
     for zeile in (text or "").splitlines():
-        m = re.match(r"^\s*(\S+?\.(?:go|gd|py)):(.*)$", zeile)
+        m = re.match(r"^\s*(\S+?\.(?:go|gd|py|java)):(.*)$", zeile)
         if not m:
             continue
         paare = re.findall(r"(\d+)\s*-\s*(\d+)", m.group(2))

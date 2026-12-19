@@ -19,6 +19,9 @@ type repo struct {
 	goMods  map[string]string // Modulpfad -> Verzeichnis (go.mod)
 	godot   []string          // Verzeichnisse mit project.godot (res://-Wurzeln)
 
+	javaPakete map[string][]string // Java-Paket -> Dateien
+	javaTypen  map[string][]string // paket.Toptyp -> Dateien
+
 	importiert    map[string][]string // Datei -> Dateien, die sie importiert
 	importiertVon map[string][]string // Datei -> Dateien, die sie importieren
 }
@@ -104,6 +107,7 @@ func (r *repo) graph() error {
 		return nil
 	}
 	r.importiert, r.importiertVon = map[string][]string{}, map[string][]string{}
+	r.javaIndexAufbau()
 	for _, f := range r.quellen(nil) {
 		d, err := lies(f)
 		if err != nil || d == nil {
@@ -111,7 +115,7 @@ func (r *repo) graph() error {
 		}
 		ziele := map[string]bool{}
 		for _, imp := range d.importe {
-			for _, z := range r.aufloesen(d, imp.ziel) {
+			for _, z := range r.aufloesen(d, imp) {
 				if z != f {
 					ziele[z] = true
 				}
@@ -132,8 +136,35 @@ func (r *repo) graph() error {
 
 // aufloesen: Importangabe -> versionierte Dateien (leer: extern/unbekannt).
 // Go importiert Pakete: Ziel sind alle Nicht-Test-Dateien des Verzeichnisses.
-func (r *repo) aufloesen(d *datei, imp string) []string {
+func (r *repo) aufloesen(d *datei, angabe importAngabe) []string {
+	imp := angabe.ziel
 	switch d.sp.name {
+	case "java":
+		if angabe.statisch {
+			ziel := imp
+			if !angabe.stern {
+				if i := strings.LastIndex(ziel, "."); i >= 0 {
+					ziel = ziel[:i]
+				}
+			}
+			if dateien, _, ok := r.javaTypDateien(ziel); ok {
+				return dateien
+			}
+			return nil
+		}
+		if angabe.stern {
+			if files := r.javaPakete[imp]; len(files) > 0 {
+				return append([]string(nil), files...)
+			}
+			if dateien, _, ok := r.javaTypDateien(imp); ok { // import a.b.Aussen.*
+				return dateien
+			}
+			return nil
+		}
+		if dateien, _, ok := r.javaTypDateien(imp); ok {
+			return dateien
+		}
+		return nil
 	case "gdscript":
 		rest, ok := strings.CutPrefix(imp, "res://")
 		if !ok {

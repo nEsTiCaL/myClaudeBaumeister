@@ -20,6 +20,7 @@ if [[ ${1:-} == --test ]]; then
   printf 'func a() {}\n' > "$R/server/a.go"
   printf 'func b() {}\n' > "$R/server/b.go"
   printf 'func c() {}\n' > "$R/server/c.go"
+  printf 'public class Konto {\n    public void einzahlen() {}\n}\n' > "$R/server/Konto.java"
 
   cat > "$K" <<'MOCK'
 #!/usr/bin/env python3
@@ -30,7 +31,7 @@ try:
         f.write(" ".join(args) + "\n")
 except OSError:
     pass
-code = [a for a in args if a.endswith((".go", ".gd", ".py"))]
+code = [a for a in args if a.endswith((".go", ".gd", ".py", ".java"))]
 if args[:1] == ["index"]:
     if os.environ.get("MOCK_INDEX_RIESIG"):
         sys.stdout.write("x" * 20000); sys.exit(0)
@@ -147,6 +148,17 @@ MOCK
     || nein "Vorrang der Umgebung" "$aus"
   printf 'DS_KARTE_HINWEIS=an\n' > "$R/ds/projekt.sh"
 
+  # 7b. Java: Read liefert Grenzen, grep erkennt Datei und Bezeichner
+  h "$(jread s17 "$R/server/Konto.java")"
+  { [[ $rc == 0 && $(text "$aus") == *"server/Konto.java:"* ]]; } \
+    && ok "Java-Read liefert Grenzen" || nein "Java-Read" "$aus"
+  : > "$M"
+  h "$(jbash s18 'grep -rn "public void einzahlen" server/' 'server/Konto.java:2:    public void einzahlen() {}')"
+  { [[ $(text "$aus") == *"server/Konto.java:"* ]] && grep -q '^verwendung --max-zeichen 2500 einzahlen$' "$M"; } \
+    && ok "Java-grep -> Datei und Bezeichner" || nein "Java-grep" "$(cat "$M") $aus"
+  h "$(jread s19 /etc/ausserhalb.java)"
+  { [[ -z $(text "$aus") ]]; } && ok "Java-Pfad ausserhalb der Wurzel -> ignoriert" || nein "ausserhalb Java" "$aus"
+
   # 8. sed -n liest gezielt: direkt gelesene Datei kommt in den index
   : > "$M"
   h "$(jbash s12 'sed -n 1,5p server/c.go' 'func c() {}')"
@@ -194,11 +206,13 @@ import datetime, json, os, re, shlex, subprocess, sys
 
 W = os.environ.get("DS_HINWEIS_WURZEL") or ""
 K = os.environ.get("DS_HINWEIS_KARTE") or ""
-CODE = (".go", ".gd", ".py")
+CODE = (".go", ".gd", ".py", ".java")
 GRENZE = 9000
 KOPF = ("ds/karte -- Funktionsgrenzen (Zeilen Stand jetzt) und Verwendungen; "
         "gezielt lesen mit sed -n von,bisp:")
-SCHLUESSEL = ("func", "static", "def", "class", "signal", "const", "var", "type")
+SCHLUESSEL = ("func", "static", "def", "class", "signal", "const", "var", "type",
+              "public", "private", "protected", "abstract", "final", "void",
+              "interface", "enum", "record")
 
 def rel_code(pfad, cwd):
     """Absoluter Pfad unter der Wurzel -> relativer Code-Pfad, sonst None."""
@@ -277,7 +291,11 @@ def bezeichner(muster):
     for t in re.split(r"\\\||\|", muster)[:3]:
         for stueck in (r"\b", r"\s*", r"\(", "^", "$", "(", ")", '"', "'"):
             t = t.replace(stueck, " ")
-        t = re.sub(r"^(?:" + "|".join(SCHLUESSEL) + r")\b\s*", "", t.strip()).strip()
+        while True:
+            neu = re.sub(r"^(?:" + "|".join(SCHLUESSEL) + r")\b\s*", "", t.strip()).strip()
+            if neu == t:
+                break
+            t = neu
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?", t) \
                 and len(t) >= 3 and t not in raus:
             raus.append(t)
@@ -290,7 +308,7 @@ def grep_dateien(text):
         s = zeile.strip()
         if not s:
             continue
-        m = re.match(r"^(.+?\.(?:go|gd|py))[-:]\d+[-:]", s)
+        m = re.match(r"^(.+?\.(?:go|gd|py|java))[-:]\d+[-:]", s)
         p = m.group(1) if m else s
         if p.endswith(CODE):
             z[p] = z.get(p, 0) + 1
@@ -302,9 +320,9 @@ def index_parse(text):
     for zeile in (text or "").splitlines():
         s = zeile.strip()
         if "nicht gezeigt" in s:
-            versteckt.update(re.findall(r"[A-Za-z0-9_./-]+\.(?:go|gd|py)", s))
+            versteckt.update(re.findall(r"[A-Za-z0-9_./-]+\.(?:go|gd|py|java)", s))
             continue
-        m = re.match(r"^(\S+?\.(?:go|gd|py)):", s)
+        m = re.match(r"^(\S+?\.(?:go|gd|py|java)):", s)
         if m:
             gel.add(m.group(1))
     return gel - versteckt, versteckt
@@ -372,7 +390,7 @@ def haupt():
             for b in bezeichner(inp.get("pattern")):
                 if b not in namen:
                     namen.append(b)
-            for p in re.findall(r"[A-Za-z0-9_./-]+\.(?:go|gd|py)", resp_text):
+            for p in re.findall(r"[A-Za-z0-9_./-]+\.(?:go|gd|py|java)", resp_text):
                 merke_treffer(rel_code(p, cwd))
 
     reihenfolge = list(direkt)

@@ -20,7 +20,7 @@ Nach jedem grep/sed/Read auf Code haengt der Hook `ds/karte-hinweis.sh`
 die Funktionsgrenzen neu beruehrter Dateien und zu gesuchten Namen Definition
 + Verwendungen (je Funktion mit Bereich) an: damit gezielt `sed -n von,bisp`.
 Fundstellen und Leser zuerst mit `ds/karte` holen statt Dateien zu lesen
-(Syntaxbaum: Go, GDScript, Python; < 1 s; freigegeben, auch im Plan-Modus).
+(Syntaxbaum: Go, GDScript, Python, Java; < 1 s; freigegeben, auch im Plan-Modus).
 Ein `leser`-Aufruf statt mehrerer grep/sed-Runden: jeder Zug liest den
 ganzen Sitzungskontext neu (gemessen: 6,8 Erkundungszuege ≈ 0,39 $ je Lauf).
 - `ds/karte dateien [pfad]`: je Verzeichnis bzw. Datei Zeilen, ~Token, Importe

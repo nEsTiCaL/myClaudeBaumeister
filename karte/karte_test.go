@@ -1,12 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testRepo: testdata/projekt als frisches git-Repo, Arbeitsverzeichnis dort.
@@ -49,8 +51,8 @@ func symbolNamen(t *testing.T, f string) []string {
 func TestSymbole(t *testing.T) {
 	testRepo(t)
 	for f, want := range map[string][]string{
-		"pkg/a/a.go": {"struct Arena", "function Parse(raw []byte) (*Arena, error)", "method Arena.Run(n int)"},
-		"client/main.gd": {"function _ready()", "function _open()", "const Hud"},
+		"pkg/a/a.go":      {"struct Arena", "function Parse(raw []byte) (*Arena, error)", "method Arena.Run(n int)"},
+		"client/main.gd":  {"function _ready()", "function _open()", "const Hud"},
 		"tools/helfer.py": {"const GRENZE", "function h(x)", "class Werk", "method Werk.h(self)"},
 	} {
 		got := symbolNamen(t, f)
@@ -276,6 +278,308 @@ func TestVerwendung(t *testing.T) {
 	}
 	if gefunden || got != "" {
 		t.Errorf("ohne Definition: gefunden=%v, Ausgabe %q", gefunden, got)
+	}
+}
+
+func TestJavaSymbole(t *testing.T) {
+	testRepo(t)
+	faelle := map[string][]string{
+		"java/p1/Konto.java": {
+			"class Konto", "field Konto.KONSTANTE", "field Konto.saldo",
+			"constructor Konto.Konto(int saldo)", "method Konto.neu(int saldo)",
+			"method Konto.einzahlen(int betrag)",
+		},
+		"java/p1/Aussen.java": {
+			"class Aussen", "class Aussen.Innen", "method Aussen.Innen.innen()",
+			"method Aussen.helfen()",
+		},
+		"java/p1/Farbe.java": {
+			"enum Farbe", "enum_constant Farbe.ROT", "enum_constant Farbe.BLAU",
+			"field Farbe.code", "constructor Farbe.Farbe(int code)", "method Farbe.wert()",
+		},
+		"java/p1/Hilfe.java": {
+			"interface Hilfe", "method Hilfe.hilf()", "method Hilfe.standard()",
+		},
+		"java/p1/Punkt.java": {
+			"record Punkt(int x, int y)", "method Punkt.summe()",
+		},
+		"java/p2/Nutzer.java": {
+			"class Nutzer implements Hilfe", "field Nutzer.konto", "field Nutzer.paar",
+			"method Nutzer.lauf()",
+		},
+		"java/p2/Paar.java": {
+			"class Paar", "method Paar.mach()",
+		},
+	}
+	for f, want := range faelle {
+		got := symbolNamen(t, f)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s:\n got %q\nwant %q", f, got, want)
+		}
+	}
+	d, err := lies("java/p1/Konto.java")
+	if err != nil || d == nil {
+		t.Fatal(err)
+	}
+	for _, s := range d.symbole {
+		if s.art == "field" && s.voll() == "Konto.KONSTANTE" && (s.von != 4 || s.bis != 4) {
+			t.Errorf("Feld %s: Bereich %d-%d, erwartet 4-4", s.voll(), s.von, s.bis)
+		}
+	}
+}
+
+func TestJavaImporte(t *testing.T) {
+	r := testRepo(t)
+	want := []string{
+		"java/p1/Aussen.java", "java/p1/Farbe.java", "java/p1/Hilfe.java",
+		"java/p1/Konto.java", "java/p1/Punkt.java",
+	}
+	if got := r.importiert["java/p2/Nutzer.java"]; !slices.Equal(got, want) {
+		t.Errorf("Nutzer.java importiert %q, erwartet %q", got, want)
+	}
+	for _, f := range []string{"java/p1/Konto.java", "java/p1/Aussen.java", "java/p2/Paar.java"} {
+		if got := r.importiert[f]; len(got) != 0 {
+			t.Errorf("%s importiert %q, erwartet keine Kanten", f, got)
+		}
+	}
+	if got := r.importiertVon["java/p1/Konto.java"]; !slices.Contains(got, "java/p2/Nutzer.java") {
+		t.Errorf("importiertVon Konto: %q", got)
+	}
+}
+
+func TestJavaLeser(t *testing.T) {
+	r := testRepo(t)
+	faelle := []struct {
+		ziel       string
+		defs       int
+		defText    string
+		hat, nicht []string
+	}{
+		{"Konto.einzahlen", 1, "method Konto.einzahlen(int betrag)",
+			[]string{"Aufruf java/p2/Nutzer.java:19?", "Aufruf java/p2/Nutzer.java:34",
+				"Aufruf java/p2/Nutzer.java:35?", "Text java/p2/Nutzer.java:36",
+				"Text java/p2/Nutzer.java:38", "Prosa java/p2/Nutzer.java:40"},
+			[]string{"Text java/p2/Nutzer.java:40", "Aufruf java/p2/Nutzer.java:19"}},
+		{"Konto.java:einzahlen", 1, "method Konto.einzahlen(int betrag)",
+			[]string{"Aufruf java/p2/Nutzer.java:34", "Text java/p2/Nutzer.java:38"}, nil},
+		{"Konto.neu", 1, "method Konto.neu(int saldo)",
+			[]string{"Referenz java/p2/Nutzer.java:9", "Aufruf java/p2/Nutzer.java:20",
+				"Aufruf java/p2/Nutzer.java:22", "Aufruf java/p2/Nutzer.java:23"},
+			[]string{"Aufruf java/p2/Nutzer.java:20?"}},
+		{"neu", 1, "method Konto.neu(int saldo)",
+			[]string{"Aufruf java/p2/Nutzer.java:20"}, nil},
+		{"p1.Konto.neu", 1, "method Konto.neu(int saldo)",
+			[]string{"Aufruf java/p2/Nutzer.java:23"}, nil},
+		{"Hilfe.hilf", 1, "method Hilfe.hilf()",
+			[]string{"Aufruf java/p1/Hilfe.java:8", "Aufruf java/p2/Nutzer.java:21"},
+			[]string{"Aufruf java/p2/Nutzer.java:21?"}},
+		{"standard", 1, "method Hilfe.standard()",
+			[]string{"Aufruf java/p2/Nutzer.java:26"}, []string{"Aufruf java/p2/Nutzer.java:26?"}},
+		{"Konto", 1, "class Konto",
+			[]string{"Referenz java/p2/Nutzer.java:18", "Referenz java/p2/Nutzer.java:34",
+				"Referenz java/p2/Nutzer.java:42"}, nil},
+		{"p1.Konto", 1, "class Konto",
+			[]string{"Referenz java/p2/Nutzer.java:14"}, nil},
+		{"Konto.KONSTANTE", 1, "field Konto.KONSTANTE",
+			[]string{"Referenz java/p2/Nutzer.java:42"}, nil},
+		{"Konto.Konto", 1, "constructor Konto.Konto(int saldo)", nil, nil},
+		{"Farbe", 1, "enum Farbe", []string{"Referenz java/p2/Nutzer.java:24"}, nil},
+		{"Farbe.ROT", 1, "enum_constant Farbe.ROT",
+			[]string{"Referenz java/p2/Nutzer.java:24"}, nil},
+		{"Aussen.Innen", 1, "class Aussen.Innen",
+			[]string{"Referenz java/p2/Nutzer.java:31"}, nil},
+		{"Aussen.Innen.innen", 1, "method Aussen.Innen.innen()",
+			[]string{"Aufruf java/p2/Nutzer.java:32?"}, nil},
+		{"Punkt", 1, "record Punkt(int x, int y)",
+			[]string{"Referenz java/p2/Nutzer.java:29"}, nil},
+		{"Paar.mach", 1, "method Paar.mach()",
+			[]string{"Aufruf java/p2/Nutzer.java:28?"}, nil},
+		{"saldo", 1, "field Konto.saldo",
+			[]string{"Referenz java/p1/Konto.java:8", "Referenz java/p2/Nutzer.java:41?"}, nil},
+	}
+	for _, f := range faelle {
+		e, err := r.suchen(parseZiel(f.ziel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(e.defs) != f.defs {
+			t.Errorf("%s: %d Definitionen, erwartet %d: %v", f.ziel, len(e.defs), f.defs, e.defs)
+		} else if f.defText != "" && e.defs[0].text != f.defText {
+			t.Errorf("%s: Definition %q, erwartet %q", f.ziel, e.defs[0].text, f.defText)
+		}
+		got := zeilen(e)
+		for _, w := range f.hat {
+			if !slices.Contains(got, w) {
+				t.Errorf("%s: %q fehlt in\n  %s", f.ziel, w, strings.Join(got, "\n  "))
+			}
+		}
+		for _, w := range f.nicht {
+			if slices.Contains(got, w) {
+				t.Errorf("%s: %q sollte fehlen", f.ziel, w)
+			}
+		}
+	}
+}
+
+func TestJavaMehrdeutig(t *testing.T) {
+	r := testRepo(t)
+	for f, inhalt := range map[string]string{
+		"java/p3/Doppelt.java": "package p3;\npublic class Doppelt {\n    public static void m() {}\n}\n",
+		"java/p4/Doppelt.java": "package p4;\npublic class Doppelt {\n    public static void m() {}\n}\n",
+		"java/p2/Kreuz.java": "package p2;\nimport p3.*;\nimport p4.*;\npublic class Kreuz {\n" +
+			"    void x() {\n        Doppelt.m();\n    }\n}\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(inhalt), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache = map[string]*datei{}
+	r, err := ladeRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.graph(); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := lies("java/p2/Kreuz.java")
+	if a := r.javaTypAufloesen(d, "Doppelt"); !a.mehrdeutig || a.ok {
+		t.Errorf("Doppelt: %+v, erwartet mehrdeutig", a)
+	}
+	e, err := r.suchen(parseZiel("Doppelt.m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.defs) != 2 {
+		t.Errorf("Doppelt.m: %d Definitionen, erwartet 2", len(e.defs))
+	}
+	got := zeilen(e)
+	if !slices.Contains(got, "Aufruf java/p2/Kreuz.java:6?") || slices.Contains(got, "Aufruf java/p2/Kreuz.java:6") {
+		t.Errorf("Doppelt.m in Kreuz: %q", got)
+	}
+}
+
+func TestJavaIndex(t *testing.T) {
+	r := testRepo(t)
+	want := "java/p1/Aussen.java: Aussen 3-12, Aussen.Innen 4-8, Aussen.Innen.innen 5-7, Aussen.helfen 10-11\n" +
+		"java/p1/Farbe.java: Farbe 3-16, Farbe.Farbe 9-11, Farbe.wert 13-15\n" +
+		"java/p1/Hilfe.java: Hilfe 3-10, Hilfe.hilf 4-5, Hilfe.standard 7-9\n" +
+		"java/p1/Konto.java: Konto 3-18, Konto.Konto 7-9, Konto.neu 11-13, Konto.einzahlen 15-17\n" +
+		"java/p1/Punkt.java: Punkt 3-7, Punkt.summe 4-6\n" +
+		"java/p2/Nutzer.java: Nutzer 13-44, Nutzer.lauf 17-43\n" +
+		"java/p2/Paar.java: Paar 3-6, Paar.mach 4-5\n"
+	got := index(r, []string{
+		"java/p1/Aussen.java", "java/p1/Farbe.java", "java/p1/Hilfe.java",
+		"java/p1/Konto.java", "java/p1/Punkt.java", "java/p2/Nutzer.java", "java/p2/Paar.java",
+	}, stdIndex)
+	if got != want {
+		t.Errorf("Java-Index:\n got %q\nwant %q", got, want)
+	}
+	if strings.Contains(got, "ROT") || strings.Contains(got, "KONSTANTE") {
+		t.Errorf("Felder/Konstanten im Index: %q", got)
+	}
+}
+
+func TestJavaVerwendung(t *testing.T) {
+	r := testRepo(t)
+	faelle := []struct {
+		ziel string
+		want string
+	}{
+		{"Konto.einzahlen",
+			"Definition einzahlen: java/p1/Konto.java:15-17 method Konto.einzahlen(int betrag)\n" +
+				"Aufrufe: java/p2/Nutzer.java Nutzer.lauf 17-43 (19?, 34, 35?)\n" +
+				"Text (dynamisch): java/p2/Nutzer.java:36, java/p2/Nutzer.java:38\n" +
+				"Sonst: Prosa 1\n"},
+		{"Aussen.Innen",
+			"Definition Innen: java/p1/Aussen.java:4-8 class Aussen.Innen\n" +
+				"Referenzen: java/p2/Nutzer.java Nutzer.lauf 17-43 (31, 31)\n"},
+		{"Farbe.ROT",
+			"Definition ROT: java/p1/Farbe.java:4-4 enum_constant Farbe.ROT\n" +
+				"Referenzen: java/p2/Nutzer.java Nutzer.lauf 17-43 (24)\n"},
+		{"Konto",
+			"Definition Konto: java/p1/Konto.java:3-18 class Konto\n" +
+				"Referenzen: java/p1/Konto.java Konto.neu 11-13 (11, 12), " +
+				"java/p2/Nutzer.java Dateiebene (6, 9), " +
+				"java/p2/Nutzer.java Nutzer 13-44 (14, 14), " +
+				"java/p2/Nutzer.java Nutzer.lauf 17-43 (18, 18, 22, 23, 34, 34, 42)\n" +
+				"Sonst: ausgeblendet 1\n"},
+		{"Aussen.Innen.innen",
+			"Definition innen: java/p1/Aussen.java:5-7 method Aussen.Innen.innen()\n" +
+				"Aufrufe: java/p2/Nutzer.java Nutzer.lauf 17-43 (32?)\n" +
+				"Sonst: ausgeblendet 2\n"},
+	}
+	for _, f := range faelle {
+		got, gefunden, err := verwendung(r, parseZiel(f.ziel), stdVerwendung)
+		if err != nil {
+			t.Fatalf("%s: %v", f.ziel, err)
+		}
+		if !gefunden {
+			t.Errorf("%s: keine Definition gefunden", f.ziel)
+		}
+		if got != f.want {
+			t.Errorf("%s:\n got %q\nwant %q", f.ziel, got, f.want)
+		}
+	}
+	got, _, err := verwendung(r, parseZiel("Konto.einzahlen"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, "Definition einzahlen:") || strings.Contains(got, "Aufrufe") {
+		t.Errorf("knappes Budget: %q", got)
+	}
+	got, gefunden, err := verwendung(r, parseZiel("gibtesnicht"), stdVerwendung)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gefunden || got != "" {
+		t.Errorf("ohne Definition: gefunden=%v, Ausgabe %q", gefunden, got)
+	}
+}
+
+func TestJavaTempo(t *testing.T) {
+	testRepo(t)
+	for i := 0; i < 300; i++ {
+		dir := fmt.Sprintf("java/viele/p%d", i%20)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		inhalt := fmt.Sprintf(`package p%d;
+
+import p1.Konto;
+
+public class C%d {
+    private Konto k = new Konto(%d);
+
+    public void lauf%d(int x) {
+        k.einzahlen(x);
+        Konto.neu(x);
+        int y = x + %d;
+        String s = "einzahlen";
+    }
+}
+`, i%20, i, i, i, i)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("C%d.java", i)), []byte(inhalt), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache = map[string]*datei{}
+	start := time.Now()
+	r, err := ladeRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.graph(); err != nil {
+		t.Fatal(err)
+	}
+	e, err := r.suchen(parseZiel("Konto.einzahlen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dauer := time.Since(start); dauer > time.Second {
+		t.Errorf("300 Java-Dateien: %v (> 1 s), Treffer %d", dauer, len(e.rest))
 	}
 }
 

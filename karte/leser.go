@@ -60,9 +60,10 @@ func parseZiel(arg string) suchziel {
 	return z
 }
 
-func (z suchziel) passt(pfad string, s symbol) bool {
+func (z suchziel) passt(d *datei, s symbol) bool {
+	pfad := d.pfad
 	return s.name == z.name && (z.datei == "" || pfad == z.datei || strings.HasSuffix(pfad, "/"+z.datei)) &&
-		(z.parent == "" || qualifiziertDurch(z.parent, pfad, s))
+		(z.parent == "" || qualifiziertDurch(z.parent, d, pfad, s))
 }
 
 // wortDateien: Textdateien, in denen name als ganzes Wort vorkommt; auch
@@ -150,7 +151,10 @@ func (r *repo) suchen(z suchziel) (*ergebnis, error) {
 			if s.name != z.name {
 				continue
 			}
-			if z.passt(f, s) {
+			if d.sp.name == "java" && s.art == "constructor" && z.parent == "" {
+				continue // Konstruktor nur ueber Typ.Typ (oder datei:Typ.Typ) meinen
+			}
+			if z.passt(d, s) {
 				zielIdx[len(kands)] = true
 				e.defs = append(e.defs, treffer{pfad: f, zeile: s.von, bis: s.bis, klasse: kDefinition,
 					text: s.art + " " + s.voll() + sigTeil(s.sig)})
@@ -190,7 +194,7 @@ func (r *repo) suchen(z suchziel) (*ergebnis, error) {
 			}
 			node := d.baum.RootNode().NamedDescendantForByteRange(off, off+uint(len(z.name)))
 			t.klasse = einordnen(d, node, z.name)
-			if t.klasse == kText && nurFunktionen(e.defs) && !alsArgument(d.sp, node) {
+			if t.klasse == kText && d.sp.name != "java" && nurFunktionen(e.defs) && !alsArgument(d.sp, node) {
 				t.klasse = kProsa // "name" als Datenschluessel meint keine Funktion
 			}
 			if t.klasse == kReferenz && deklariertAnderes(d.sp, node) {
@@ -256,7 +260,11 @@ func einordnen(d *datei, node *ts.Node, name string) string {
 			if p := a.Parent(); p != nil && p.Kind() == "expression_statement" && p.NamedChildCount() == 1 {
 				return kKommentar
 			}
-			if inhalt := strings.Trim(a.Utf8Text(d.src), "&^$%\"'`"); inhalt == name || !strings.Contains(a.Kind(), "string") {
+			inhalt := strings.Trim(a.Utf8Text(d.src), "&^$%\"'`")
+			if sp.name == "java" {
+				inhalt = strings.TrimSpace(inhalt)
+			}
+			if inhalt == name || !(strings.Contains(a.Kind(), "string") || sp.name == "java") {
 				return kText // "name", &"name", $Pfad
 			}
 			return kProsa
@@ -274,7 +282,15 @@ func einordnen(d *datei, node *ts.Node, name string) string {
 		}
 		if sp.aufruf[p.Kind()] {
 			fn := p.ChildByFieldName("function")
-			if fn == nil {
+			if f, ok := sp.aufrufFeld[p.Kind()]; ok {
+				if p.Kind() == "method_reference" {
+					if n := p.NamedChildCount(); n > 0 {
+						fn = p.NamedChild(n - 1)
+					}
+				} else {
+					fn = p.ChildByFieldName(f)
+				}
+			} else if fn == nil {
 				fn = p.NamedChild(0)
 			}
 			if fn != nil && gleich(fn, cur) {
